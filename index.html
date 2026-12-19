@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>4D Épület — Hiperrealisztikus 4D Tér</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #08080a; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: #eae6df;
+  }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+  #overlay {
+    position: fixed; inset: 0;
+    background: radial-gradient(circle at center, rgba(16,14,12,0.55) 0%, rgba(6,6,8,0.88) 100%);
+    backdrop-filter: blur(8px);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 20; transition: opacity 0.4s ease;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  .title {
+    font-size: clamp(1.8rem, 4vw, 3.2rem);
+    font-weight: 300; letter-spacing: 0.25em; text-transform: uppercase;
+    color: #f3e5c8; margin-bottom: 0.6rem; text-align: center;
+  }
+  .subtitle {
+    font-size: 0.95rem; color: #b5aa98; letter-spacing: 0.08em;
+    max-width: 560px; text-align: center; line-height: 1.6; margin-bottom: 2rem;
+    padding: 0 1.5rem;
+  }
+  .start-btn {
+    padding: 0.9rem 2.6rem; font-size: 0.95rem; letter-spacing: 0.2em;
+    text-transform: uppercase; color: #111; background: linear-gradient(135deg, #e7cfa0, #c49b5a);
+    border: none; border-radius: 2px; cursor: pointer; font-weight: 600;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5); transition: transform 0.2s, filter 0.2s;
+  }
+  .start-btn:hover { transform: translateY(-2px); filter: brightness(1.1); }
+  .controls-grid {
+    display: grid; grid-template-columns: repeat(2, auto); gap: 0.6rem 2rem;
+    margin-top: 2rem; font-size: 0.82rem; color: #9c9488;
+  }
+  .key {
+    display: inline-block; padding: 0.15rem 0.5rem; border: 1px solid rgba(231,207,160,0.35);
+    border-radius: 3px; color: #e7cfa0; font-family: monospace; margin-right: 0.4rem;
+  }
+
+  #hud {
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    transition: opacity 0.3s ease;
+  }
+  #hud.hidden { opacity: 0; }
+
+  .hud-panel {
+    position: absolute; background: rgba(12, 11, 10, 0.55);
+    backdrop-filter: blur(10px); border: 1px solid rgba(231, 207, 160, 0.18);
+    padding: 0.85rem 1.1rem; border-radius: 4px;
+  }
+  #hud-coords { top: 20px; left: 20px; font-family: 'Consolas', monospace; font-size: 0.8rem; line-height: 1.6; }
+  .coord-label { color: #c49b5a; font-weight: bold; display: inline-block; width: 18px; }
+  .coord-val { color: #ece7de; }
+
+  #hud-compass {
+    top: 20px; right: 20px; display: flex; align-items: center; gap: 1rem;
+  }
+  #dial { width: 46px; height: 46px; }
+  .angle-text { font-family: 'Consolas', monospace; font-size: 0.8rem; line-height: 1.45; }
+  .angle-big { font-size: 1.15rem; color: #e7cfa0; font-weight: 600; }
+
+  #hud-bottom {
+    bottom: 20px; left: 50%; transform: translateX(-50%);
+    font-size: 0.76rem; letter-spacing: 0.06em; color: #bfb6a8;
+    white-space: nowrap;
+  }
+
+  #crosshair {
+    position: fixed; top: 50%; left: 50%; width: 6px; height: 6px;
+    transform: translate(-50%, -50%); border-radius: 50%;
+    background: rgba(243, 229, 200, 0.45);
+    box-shadow: 0 0 6px rgba(0,0,0,0.8);
+    pointer-events: none; z-index: 9;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="glcanvas"></canvas>
+<div id="crosshair"></div>
+
+<div id="hud">
+  <div class="hud-panel" id="hud-coords">
+    <div><span class="coord-label">X</span> <span class="coord-val" id="val-x">0.00</span> m</div>
+    <div><span class="coord-label">Y</span> <span class="coord-val" id="val-y">1.75</span> m</div>
+    <div><span class="coord-label">Z</span> <span class="coord-val" id="val-z">0.00</span> m</div>
+    <div><span class="coord-label">W</span> <span class="coord-val" id="val-w">0.00</span> m</div>
+  </div>
+
+  <div class="hud-panel" id="hud-compass">
+    <svg id="dial" viewBox="-25 -25 50 50">
+      <circle cx="0" cy="0" r="21" fill="none" stroke="rgba(231,207,160,0.25)" stroke-width="1.5"/>
+      <line x1="-21" y1="0" x2="21" y2="0" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <line x1="0" y1="-21" x2="0" y2="21" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <text x="14" y="-3" fill="rgba(231,207,160,0.5)" font-size="6" font-family="monospace">X</text>
+      <text x="2" y="-14" fill="rgba(231,207,160,0.5)" font-size="6" font-family="monospace">W</text>
+      <g id="dial-needle">
+        <line x1="-17" y1="0" x2="17" y2="0" stroke="#e7cfa0" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="17" cy="0" r="2.5" fill="#fff0d1"/>
+      </g>
+    </svg>
+    <div class="angle-text">
+      <div style="color:#a79e90;font-size:0.7rem;letter-spacing:0.1em;">4D METSZET (XW)</div>
+      <div class="angle-big" id="val-angle">0.0°</div>
+      <div style="color:#8f877a;font-size:0.7rem;" id="val-qual">Minőség: Magas (2)</div>
+    </div>
+  </div>
+
+  <div class="hud-panel" id="hud-bottom">
+    <span class="key">W A S D</span> Séta &nbsp;•&nbsp;
+    <span class="key">GÖRGŐ</span> 4D Metszet forgatása &nbsp;•&nbsp;
+    <span class="key">SHIFT</span> Futás &nbsp;•&nbsp;
+    <span class="key">R</span> 4D Reset &nbsp;•&nbsp;
+    <span class="key">1/2/3</span> Grafika &nbsp;•&nbsp;
+    <span class="key">H</span> HUD
+  </div>
+</div>
+
+<div id="overlay">
+  <div class="title">Hyper-Palace 4D</div>
+  <div class="subtitle">
+    Egy négydimenziós épület valós idejű 3D metszete. Sétálj a csarnokok között, és az
+    <strong>egérgörgővel</strong> forgasd el a tér metszetét a 4. dimenzióba (W tengely) —
+    így tömör falak nyílnak meg és új, eddig láthatatlan átjárók tárulnak fel előtted.
+  </div>
+  <button class="start-btn" id="start-btn">Belépés a 4D térbe</button>
+  <div class="controls-grid">
+    <div><span class="key">W A S D</span> Mozgás</div>
+    <div><span class="key">EGÉR</span> Körültekintés</div>
+    <div><span class="key">GÖRGŐ</span> 4D Tér-metszet forgatása</div>
+    <div><span class="key">1 / 2 / 3</span> Felbontás (Gyors / Magas / Ultra)</div>
+    <div><span class="key">SHIFT</span> Gyorsabb séta</div>
+    <div><span class="key">R</span> 4D szög alaphelyzetbe</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('glcanvas');
+  const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'high-performance' });
+  if (!gl) {
+    alert('A böngésződ nem támogatja a WebGL2-t.');
+    return;
+  }
+
+  // ==================== VERTEX SHADER ====================
+  const vsSource = `#version 300 es
+    in vec2 a_pos;
+    out vec2 v_uv;
+    void main() {
+      v_uv = a_pos;
+      gl_Position = vec4(a_pos, 0.0, 1.0);
+    }
+  `;
+
+  // ==================== FRAGMENT SHADER (4D PBR RAYMARCHING) ====================
+  const fsSource = `#version 300 es
+    precision highp float;
+
+    in vec2 v_uv;
+    out vec4 fragColor;
+
+    uniform vec2 u_res;
+    uniform float u_time;
+    uniform vec4 u_camPos;
+    uniform vec4 u_camRight;
+    uniform vec4 u_camUp;
+    uniform vec4 u_camFwd;
+
+    const float CELL = 12.0;
+    const float HCELL = 6.0;
+    const float CEIL_H = 6.6;
+    const float MAX_DIST = 58.0;
+
+    // --- 4D & 3D Procedurális zaj ---
+    float hash13(vec3 p) {
+      p = fract(p * 0.1031);
+      p += dot(p, p.zyx + 31.32);
+      return fract((p.x + p.y) * p.z);
+    }
+
+    float hash14(vec4 p4) {
+      p4 = fract(p4 * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+      p4 += dot(p4, p4.wzxy + 33.33);
+      return fract((p4.x + p4.y) * (p4.z + p4.w));
+    }
+
+    float noise3(vec3 p) {
+      vec3 i = floor(p);
+      vec3 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(mix(hash13(i + vec3(0,0,0)), hash13(i + vec3(1,0,0)), f.x),
+            mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
+        mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x),
+            mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y),
+        f.z
+      );
+    }
+
+    float fbm(vec3 p) {
+      float v = 0.0;
+      float a = 0.5;
+      for (int i = 0; i < 4; i++) {
+        v += a * noise3(p);
+        p = p * 2.03 + vec3(13.7, 7.1, 19.3);
+        a *= 0.5;
+      }
+      return v;
+    }
+
+    mat2 rot2(float a) {
+      float c = cos(a), s = sin(a);
+      return mat2(c, -s, s, c);
+    }
+
+    // --- 4D Alapgeometriák ---
+    float sdBox4(vec4 p, vec4 b) {
+      vec4 q = abs(p) - b;
+      return length(max(q, 0.0)) + min(max(max(q.x, q.y), max(q.z, q.w)), 0.0);
+    }
+
+    // 4D Tesszerakt (üreges váz)
+    float sdTesseractFrame(vec4 p, float s, float t) {
+      float dOuter = sdBox4(p, vec4(s));
+      float c1 = length(max(abs(p.yzw) - (s - t), 0.0)) + min(max(abs(p.y), max(abs(p.z), abs(p.w))) - (s - t), 0.0);
+      float c2 = length(max(abs(p.xzw) - (s - t), 0.0)) + min(max(abs(p.x), max(abs(p.z), abs(p.w))) - (s - t), 0.0);
+      float c3 = length(max(abs(p.xyw) - (s - t), 0.0)) + min(max(abs(p.x), max(abs(p.y), abs(p.w))) - (s - t), 0.0);
+      float c4 = length(max(abs(p.xyz) - (s - t), 0.0)) + min(max(abs(p.x), max(abs(p.y), abs(p.z))) - (s - t), 0.0);
+      float holes = min(min(c1, c2), min(c3, c4));
+      return max(dOuter, -holes);
+    }
+
+    vec2 opMin(vec2 a, vec2 b) {
+      return (a.x < b.x) ? a : b;
+    }
+
+    // --- A 4D ÉPÜLET TELJES SDF TÉRKÉPE ---
+    vec2 map(vec4 p) {
+      vec3 cellId = floor((p.xzw + HCELL) / CELL);
+      vec3 q = mod(p.xzw + HCELL, CELL) - HCELL; // q.x = X, q.y = Z, q.z = W
+
+      // 1. PADLÓ (y = 0)
+      vec2 res = vec2(p.y, 1.0);
+
+      // 2. MENNYEZET (kazettás kialakítás)
+      float dCeil = CEIL_H - p.y;
+      float coffer = max(abs(q.x), max(abs(q.y), abs(q.z))) - 3.6;
+      float dCeilRecess = max(CEIL_H + 0.55 - p.y, coffer);
+      dCeil = max(dCeil, -max(p.y - CEIL_H, coffer));
+      dCeil = min(dCeil, dCeilRecess);
+      res = opMin(res, vec2(dCeil, 2.0));
+
+      // Mennyezeti süllyesztett világító panelek
+      float dLightPanel = length(max(abs(vec4(q.x, p.y - (CEIL_H + 0.52), q.y, q.z)) - vec4(2.1, 0.06, 2.1, 2.1), 0.0));
+      res = opMin(res, vec2(dLightPanel, 4.0));
+
+      // 3. 4D FALAK ÉS BOLTÍVES ÁTJÁRÓK (X, Z és W irányban!)
+      float wallThick = 0.45;
+      float archH = 2.65;
+      float archR = 1.85;
+      float archW = 2.35;
+
+      // X-fal (X = +-6)
+      float dWallX = (HCELL - wallThick) - abs(q.x);
+      float doorX = max(length(vec2(q.y, max(p.y - archH, 0.0))) - archR, abs(q.z) - archW);
+      dWallX = max(dWallX, -doorX);
+
+      // Z-fal (Z = +-6)
+      float dWallZ = (HCELL - wallThick) - abs(q.y);
+      float doorZ = max(length(vec2(q.x, max(p.y - archH, 0.0))) - archR, abs(q.z) - archW);
+      dWallZ = max(dWallZ, -doorZ);
+
+      // W-fal (W = +-6) -> A 4. dimenzió fala! Görgőzéssel tárul fel!
+      float dWallW = (HCELL - wallThick) - abs(q.z);
+      float doorW = max(length(vec2(q.x, max(p.y - archH, 0.0))) - archR, abs(q.y) - archW);
+      dWallW = max(dWallW, -doorW);
+
+      float dWalls = min(min(dWallX, dWallZ), dWallW);
+      res = opMin(res, vec2(dWalls, 2.0));
+
+      // 4. SÁRGARÉZ BOLTÍV-KERETEK ÉS LÁBAZATI SZEGÉLY
+      float trimX = max(abs(dWallX) - 0.05, abs(doorX) - 0.07);
+      float trimZ = max(abs(dWallZ) - 0.05, abs(doorZ) - 0.07);
+      float trimW = max(abs(dWallW) - 0.05, abs(doorW) - 0.07);
+      float dTrim = min(min(trimX, trimZ), trimW);
+      float baseboard = max(dWalls - 0.06, abs(p.y - 0.14) - 0.14);
+      res = opMin(res, vec2(min(dTrim, baseboard), 3.0));
+
+      // 5. 4D SAROKOSZLOPOK (kannelúrázott hiperoszlopok réz gyűrűkkel)
+      vec3 pq = abs(q) - vec3(4.95);
+      float colXZ = length(pq.xy) - 0.42;
+      float colXW = length(pq.xz) - 0.42;
+      float colZW = length(pq.yz) - 0.42;
+      float dCols = min(min(colXZ, colXW), colZW);
+      dCols -= 0.015 * sin(atan(pq.y, pq.x) * 16.0);
+      res = opMin(res, vec2(dCols, 2.0));
+
+      float ringY = min(abs(p.y - 0.45), abs(p.y - (CEIL_H - 0.45))) - 0.08;
+      float dRings = max(dCols - 0.07, ringY);
+      res = opMin(res, vec2(dRings, 3.0));
+
+      // 6. TEREMKÖZÉPI 4D SZOBOR ÉS OBSZIDIÁN TALAPZAT
+      float roomHash = hash13(cellId + 17.3);
+
+      float pedR = length(q) - 1.35;
+      float dPed = max(pedR, p.y - 0.52);
+      float dPedRim = max(abs(length(q) - 1.33) - 0.04, abs(p.y - 0.53) - 0.03);
+      res = opMin(res, vec2(dPed, 5.0));
+      res = opMin(res, vec2(dPedRim, 3.0));
+
+      // Lebegő 4D Műalkotás a talapzat felett
+      vec4 sp = vec4(q.x, p.y - 2.35, q.y, q.z);
+      float tRot = u_time * 0.35 + roomHash * 6.2831;
+      sp.xw *= rot2(tRot);
+      sp.zw *= rot2(tRot * 0.67);
+      sp.xy *= rot2(tRot * 0.41);
+
+      if (roomHash < 0.55) {
+        float dTess = sdTesseractFrame(sp, 0.92, 0.11);
+        float dCore = length(sp) - 0.38;
+        res = opMin(res, vec2(dTess, 3.0));
+        res = opMin(res, vec2(dCore, 5.0));
+      } else {
+        vec2 t1 = vec2(length(sp.xz) - 0.95, length(sp.yw));
+        float dTorus1 = length(t1) - 0.11;
+        vec2 t2 = vec2(length(sp.yw) - 0.72, length(sp.xz));
+        float dTorus2 = length(t2) - 0.09;
+        float dGlome = length(sp) - 0.45;
+        res = opMin(res, vec2(min(dTorus1, dTorus2), 3.0));
+        res = opMin(res, vec2(dGlome, 5.0));
+      }
+
+      return res;
+    }
+
+    // 4D Normálvektor számítás
+    vec4 calcNormal(vec4 p) {
+      const float e = 0.0025;
+      return normalize(vec4(
+        map(p + vec4(e, 0, 0, 0)).x - map(p - vec4(e, 0, 0, 0)).x,
+        map(p + vec4(0, e, 0, 0)).x - map(p - vec4(0, e, 0, 0)).x,
+        map(p + vec4(0, 0, e, 0)).x - map(p - vec4(0, 0, e, 0)).x,
+        map(p + vec4(0, 0, 0, e)).x - map(p - vec4(0, 0, 0, e)).x
+      ));
+    }
+
+    // 4D Ambient Occlusion
+    float calcAO(vec4 p, vec4 n) {
+      float occ = 0.0;
+      float sca = 1.0;
+      for (int i = 0; i < 5; i++) {
+        float h = 0.04 + 0.16 * float(i);
+        float d = map(p + n * h).x;
+        occ += (h - d) * sca;
+        sca *= 0.68;
+      }
+      return clamp(1.0 - 2.2 * occ, 0.0, 1.0);
+    }
+
+    // 4D Lágy árnyék
+    float calcSoftShadow(vec4 ro, vec4 rd, float mint, float maxt, float k) {
+      float res = 1.0;
+      float t = mint;
+      for (int i = 0; i < 24; i++) {
+        float h = map(ro + rd * t).x;
+        if (h < 0.001) return 0.0;
+        res = min(res, k * h / t);
+        t += clamp(h, 0.05, 0.65);
+        if (t > maxt) break;
+      }
+      return clamp(res, 0.0, 1.0);
+    }
+
+    // Raymarching a 4D térben
+    vec2 raymarch(vec4 ro, vec4 rd, int maxSteps, float maxD) {
+      float t = 0.0;
+      float mat = -1.0;
+      for (int i = 0; i < 110; i++) {
+        if (i >= maxSteps) break;
+        vec4 p = ro + rd * t;
+        vec2 h = map(p);
+        if (h.x < 0.0022 * (1.0 + t * 0.08)) {
+          mat = h.y;
+          break;
+        }
+        t += h.x * 0.92;
+        if (t > maxD) break;
+      }
+      return vec2(t, mat);
+    }
+
+    // Procedurális PBR anyagjellemzők
+    void getMaterial(vec4 p, vec4 n, float matId, out vec3 albedo, out float rough, out float metal, out vec3 emissive) {
+      emissive = vec3(0.0);
+      vec3 tp = p.xyz + vec3(p.w * 0.71, p.w * 0.37, -p.w * 0.53);
+
+      if (matId < 1.5) {
+        // 1: Csiszolt sötét márvány padló
+        vec3 tile = abs(fract(p.xzw * 0.5) - 0.5);
+        float grout = smoothstep(0.488, 0.496, max(tile.x, max(tile.y, tile.z)));
+        float vein = fbm(tp * 0.95);
+        float streak = smoothstep(0.45, 0.58, abs(sin(tp.x * 1.4 + tp.z * 1.1 + vein * 6.5)));
+        vec3 darkMarble = mix(vec3(0.06, 0.055, 0.052), vec3(0.18, 0.16, 0.14), vein);
+        darkMarble = mix(darkMarble, vec3(0.68, 0.60, 0.48), (1.0 - streak) * 0.25);
+        albedo = mix(darkMarble, vec3(0.025, 0.023, 0.02), grout);
+        rough = mix(0.14 + vein * 0.12, 0.75, grout);
+        metal = 0.04;
+      } else if (matId < 2.5) {
+        // 2: Travertin mészkő / építészeti beton falak
+        float n1 = fbm(tp * 1.6);
+        float strata = sin(p.y * 5.5 + n1 * 3.0) * 0.5 + 0.5;
+        float blockY = smoothstep(0.96, 0.99, abs(sin(p.y * 3.14159 * 0.75)));
+        vec3 stone = mix(vec3(0.56, 0.52, 0.46), vec3(0.72, 0.67, 0.59), n1 * 0.7 + strata * 0.3);
+        stone *= (1.0 - blockY * 0.12);
+        albedo = stone;
+        rough = 0.68 + n1 * 0.2;
+        metal = 0.0;
+      } else if (matId < 3.5) {
+        // 3: Szálcsiszolt arany / sárgaréz
+        float grain = noise3(tp * 18.0);
+        albedo = vec3(0.88, 0.69, 0.38) * (0.92 + 0.08 * grain);
+        rough = 0.22 + 0.08 * grain;
+        metal = 0.92;
+      } else if (matId < 4.5) {
+        // 4: Meleg mennyezeti világító panel
+        albedo = vec3(1.0);
+        rough = 0.1;
+        metal = 0.0;
+        emissive = vec3(2.8, 2.35, 1.75);
+      } else {
+        // 5: Polírozott fekete obszidián
+        float nObs = fbm(tp * 2.5);
+        albedo = vec3(0.03, 0.032, 0.038) + nObs * 0.02;
+        rough = 0.10 + nObs * 0.06;
+        metal = 0.15;
+      }
+    }
+
+    // PBR (GGX + Fresnel) árnyékolás 4D térben
+    vec3 shadePoint(vec4 p, vec4 n, vec4 v, float matId, out vec3 F0_out, out float rough_out) {
+      vec3 albedo, emissive;
+      float rough, metal;
+      getMaterial(p, n, matId, albedo, rough, metal, emissive);
+
+      F0_out = mix(vec3(0.04), albedo, metal);
+      rough_out = rough;
+
+      if (length(emissive) > 0.1) return emissive;
+
+      vec3 cellCenterXZW = (floor((p.xzw + HCELL) / CELL)) * CELL;
+      vec4 lightPos = vec4(cellCenterXZW.x, CEIL_H - 0.35, cellCenterXZW.y, cellCenterXZW.z);
+
+      vec3 cid = floor((p.xzw + HCELL) / CELL);
+      float wHue = fract(cid.z * 0.37 + cid.x * 0.13);
+      vec3 lightCol = mix(vec3(1.0, 0.86, 0.68), vec3(0.80, 0.90, 1.0), smoothstep(0.35, 0.85, wHue) * 0.45);
+
+      vec4 lVec = lightPos - p;
+      float lDist = length(lVec);
+      vec4 lDir = lVec / max(lDist, 0.001);
+      float atten = 28.0 / (1.0 + 0.065 * lDist * lDist);
+
+      float ndl = max(dot(n, lDir), 0.0);
+      float ndv = max(dot(n, v), 0.001);
+      vec4 h = normalize(lDir + v);
+      float ndh = max(dot(n, h), 0.0);
+      float vdh = max(dot(v, h), 0.0);
+
+      float a = rough * rough;
+      float a2 = a * a;
+      float denom = (ndh * ndh * (a2 - 1.0) + 1.0);
+      float D = a2 / (3.14159 * denom * denom + 0.0001);
+      vec3 F = F0_out + (1.0 - F0_out) * pow(1.0 - vdh, 5.0);
+      float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+      float G = (ndl / (ndl * (1.0 - k) + k)) * (ndv / (ndv * (1.0 - k) + k));
+      vec3 spec = (D * F * G) / (4.0 * ndl * ndv + 0.001);
+
+      vec3 kD = (1.0 - F) * (1.0 - metal);
+      float shadow = (ndl > 0.01) ? calcSoftShadow(p + n * 0.02, lDir, 0.08, lDist - 0.2, 10.0) : 0.0;
+
+      vec3 col = (kD * albedo / 3.14159 + spec) * lightCol * atten * ndl * shadow;
+
+      float ao = calcAO(p, n);
+      vec3 hemi = mix(vec3(0.08, 0.07, 0.06), vec3(0.24, 0.21, 0.18), n.y * 0.5 + 0.5);
+      col += albedo * hemi * ao * (1.0 - metal * 0.7);
+      col += F0_out * pow(1.0 - ndv, 4.0) * 0.08 * ao;
+
+      return col;
+    }
+
+    vec3 aces(vec3 x) {
+      const float a = 2.51;
+      const float b = 0.03;
+      const float c = 2.43;
+      const float d = 0.59;
+      const float e = 0.14;
+      return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    }
+
+    void main() {
+      vec2 uv = v_uv;
+      uv.x *= u_res.x / u_res.y;
+
+      float fov = 1.15;
+      vec4 rd = normalize(u_camFwd * fov + u_camRight * uv.x + u_camUp * uv.y);
+      vec4 ro = u_camPos;
+
+      vec2 hit = raymarch(ro, rd, 96, MAX_DIST);
+      vec3 fogCol = vec3(0.06, 0.055, 0.05);
+      vec3 col = fogCol;
+
+      if (hit.y > 0.0) {
+        vec4 p = ro + rd * hit.x;
+        vec4 n = calcNormal(p);
+        vec4 v = -rd;
+
+        vec3 F0;
+        float rough;
+        col = shadePoint(p, n, v, hit.y, F0, rough);
+
+        // Valós idejű 4D tükröződés fényes felületeken
+        if (rough < 0.35 && hit.x < 28.0) {
+          vec4 rDir = reflect(rd, n);
+          vec2 rHit = raymarch(p + n * 0.03, rDir, 38, 24.0);
+          vec3 reflCol = fogCol;
+          if (rHit.y > 0.0) {
+            vec4 rp = p + n * 0.03 + rDir * rHit.x;
+            vec4 rn = calcNormal(rp);
+            vec3 dummyF0; float dummyR;
+            reflCol = shadePoint(rp, rn, -rDir, rHit.y, dummyF0, dummyR);
+            float rfog = 1.0 - exp(-0.0022 * rHit.x * rHit.x);
+            reflCol = mix(reflCol, fogCol, rfog);
+          }
+          float ndv = max(dot(n, v), 0.0);
+          vec3 fresnel = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - ndv, 5.0);
+          col = mix(col, reflCol, fresnel * (1.0 - rough * 1.4));
+        }
+
+        float fog = 1.0 - exp(-0.0014 * hit.x * hit.x);
+        col = mix(col, fogCol, clamp(fog, 0.0, 1.0));
+      }
+
+      col *= 1.25;
+      col = aces(col);
+      col = pow(col, vec3(1.0 / 2.2));
+
+      float vig = 1.0 - dot(v_uv * 0.45, v_uv * 0.45);
+      col *= clamp(vig, 0.55, 1.0);
+
+      fragColor = vec4(col, 1.0);
+    }
+  `;
+
+  // ==================== WEBGL2 INICIALIZÁLÁS ====================
+  function compileShader(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(sh));
+      throw new Error('Shader fordítási hiba');
+    }
+    return sh;
+  }
+
+  const program = gl.createProgram();
+  gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vsSource));
+  gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fsSource));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.error(gl.getProgramInfoLog(program));
+    return;
+  }
+  gl.useProgram(program);
+
+  const quadBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(program, 'a_pos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  const uRes = gl.getUniformLocation(program, 'u_res');
+  const uTime = gl.getUniformLocation(program, 'u_time');
+  const uCamPos = gl.getUniformLocation(program, 'u_camPos');
+  const uCamRight = gl.getUniformLocation(program, 'u_camRight');
+  const uCamUp = gl.getUniformLocation(program, 'u_camUp');
+  const uCamFwd = gl.getUniformLocation(program, 'u_camFwd');
+
+  // ==================== JÁTÉKOS ÉS 4D KAMERA ÁLLAPOT ====================
+  const state = {
+    pos: [0.0, 1.75, 3.6, 0.0],
+    yaw: 0.0,
+    pitch: -0.04,
+    thetaW: 0.0,
+    targetThetaW: 0.0,
+    keys: {},
+    locked: false,
+    qualityScale: 0.72,
+    qualityLabel: 'Magas (2)',
+    hudVisible: true
+  };
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * state.qualityScale;
+    canvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
+    canvas.height = Math.max(200, Math.floor(window.innerHeight * dpr));
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ==================== 4D ÜTKÖZÉSVIZSGÁLAT (CPU SDF) ====================
+  function mod(a, b) { return ((a % b) + b) % b; }
+
+  function mapCollision(x, y, z, w) {
+    const CELL = 12.0, HCELL = 6.0;
+    const qx = mod(x + HCELL, CELL) - HCELL;
+    const qz = mod(z + HCELL, CELL) - HCELL;
+    const qw = mod(w + HCELL, CELL) - HCELL;
+
+    const wallThick = 0.45;
+    const archH = 2.65, archR = 1.85, archW = 2.35;
+    const ay = Math.max(y - archH, 0.0);
+
+    let dWX = (HCELL - wallThick) - Math.abs(qx);
+    const doorX = Math.max(Math.hypot(qz, ay) - archR, Math.abs(qw) - archW);
+    dWX = Math.max(dWX, -doorX);
+
+    let dWZ = (HCELL - wallThick) - Math.abs(qz);
+    const doorZ = Math.max(Math.hypot(qx, ay) - archR, Math.abs(qw) - archW);
+    dWZ = Math.max(dWZ, -doorZ);
+
+    let dWW = (HCELL - wallThick) - Math.abs(qw);
+    const doorW = Math.max(Math.hypot(qx, ay) - archR, Math.abs(qz) - archW);
+    dWW = Math.max(dWW, -doorW);
+
+    const pqx = Math.abs(qx) - 4.95;
+    const pqz = Math.abs(qz) - 4.95;
+    const pqw = Math.abs(qw) - 4.95;
+    const dCols = Math.min(
+      Math.hypot(pqx, pqz) - 0.44,
+      Math.hypot(pqx, pqw) - 0.44,
+      Math.hypot(pqz, pqw) - 0.44
+    );
+
+    const dPed = Math.hypot(qx, qz, qw) - 1.42;
+
+    return Math.min(dWX, dWZ, dWW, dCols, dPed);
+  }
+
+  // ==================== IRÁNYÍTÁS ====================
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('start-btn');
+  const hud = document.getElementById('hud');
+
+  startBtn.addEventListener('click', () => {
+    canvas.requestPointerLock();
+  });
+
+  canvas.addEventListener('click', () => {
+    if (!state.locked) canvas.requestPointerLock();
+  });
+
+  document.addEventListener('pointerlockchange', () => {
+    state.locked = (document.pointerLockElement === canvas);
+    overlay.classList.toggle('hidden', state.locked);
+  });
+
+  // JAVÍTOTT EGÉRMOZGÁS
+  window.addEventListener('mousemove', (e) => {
+    if (!state.locked) return;
+    const sens = 0.0022;
+    state.yaw += e.movementX * sens;
+    state.pitch = Math.max(-1.35, Math.min(1.35, state.pitch - e.movementY * sens));
+  });
+
+  // EGÉRGÖRGŐ: A 3D metszet forgatása a 4D térben!
+  window.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const step = Math.sign(e.deltaY) * 0.14;
+    state.targetThetaW += step;
+  }, { passive: false });
+
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    state.keys[k] = true;
+    if (k === 'r') state.targetThetaW = 0.0;
+    if (k === 'h') {
+      state.hudVisible = !state.hudVisible;
+      hud.classList.toggle('hidden', !state.hudVisible);
+    }
+    if (k === '1') { state.qualityScale = 0.50; state.qualityLabel = 'Gyors (1)'; resize(); }
+    if (k === '2') { state.qualityScale = 0.72; state.qualityLabel = 'Magas (2)'; resize(); }
+    if (k === '3') { state.qualityScale = 1.00; state.qualityLabel = 'Ultra (3)'; resize(); }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    state.keys[e.key.toLowerCase()] = false;
+  });
+
+  // ==================== HUD ELEMEK ====================
+  const elX = document.getElementById('val-x');
+  const elY = document.getElementById('val-y');
+  const elZ = document.getElementById('val-z');
+  const elW = document.getElementById('val-w');
+  const elAngle = document.getElementById('val-angle');
+  const elQual = document.getElementById('val-qual');
+  const dialNeedle = document.getElementById('dial-needle');
+
+  // ==================== FŐ CIKLUS ====================
+  let lastTime = performance.now();
+
+  function frame(now) {
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+
+    state.thetaW += (state.targetThetaW - state.thetaW) * Math.min(1.0, dt * 8.5);
+
+    const cw = Math.cos(state.thetaW), sw = Math.sin(state.thetaW);
+    const bX = [cw, 0, 0, sw];
+    const bZ = [0, 0, -1, 0];
+
+    const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+    const right = [
+      cy * bX[0] - sy * bZ[0],
+      0,
+      cy * bX[2] - sy * bZ[2],
+      cy * bX[3] - sy * bZ[3]
+    ];
+    const fwdFlat = [
+      sy * bX[0] + cy * bZ[0],
+      0,
+      sy * bX[2] + cy * bZ[2],
+      sy * bX[3] + cy * bZ[3]
+    ];
+
+    const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+    const fwd = [
+      cp * fwdFlat[0],
+      sp,
+      cp * fwdFlat[2],
+      cp * fwdFlat[3]
+    ];
+    const up = [
+      -sp * fwdFlat[0],
+      cp,
+      -sp * fwdFlat[2],
+      -sp * fwdFlat[3]
+    ];
+
+    let moveF = (state.keys['w'] ? 1 : 0) - (state.keys['s'] ? 1 : 0);
+    let moveR = (state.keys['d'] ? 1 : 0) - (state.keys['a'] ? 1 : 0);
+    const speed = (state.keys['shift'] ? 6.2 : 3.4) * dt;
+
+    if (moveF !== 0 || moveR !== 0) {
+      const len = Math.hypot(moveF, moveR);
+      moveF /= len; moveR /= len;
+
+      const dx = (fwdFlat[0] * moveF + right[0] * moveR) * speed;
+      const dz = (fwdFlat[2] * moveF + right[2] * moveR) * speed;
+      const dw = (fwdFlat[3] * moveF + right[3] * moveR) * speed;
+
+      const rad = 0.42;
+      if (mapCollision(state.pos[0] + dx, state.pos[1], state.pos[2], state.pos[3]) > rad) state.pos[0] += dx;
+      if (mapCollision(state.pos[0], state.pos[1], state.pos[2] + dz, state.pos[3]) > rad) state.pos[2] += dz;
+      if (mapCollision(state.pos[0], state.pos[1], state.pos[2], state.pos[3] + dw) > rad) state.pos[3] += dw;
+
+      state.pos[1] = 1.75 + Math.sin(now * 0.0085) * 0.032;
+    } else {
+      state.pos[1] += (1.75 - state.pos[1]) * Math.min(1.0, dt * 8.0);
+    }
+
+    gl.uniform2f(uRes, canvas.width, canvas.height);
+    gl.uniform1f(uTime, now * 0.001);
+    gl.uniform4f(uCamPos, state.pos[0], state.pos[1], state.pos[2], state.pos[3]);
+    gl.uniform4f(uCamRight, right[0], right[1], right[2], right[3]);
+    gl.uniform4f(uCamUp, up[0], up[1], up[2], up[3]);
+    gl.uniform4f(uCamFwd, fwd[0], fwd[1], fwd[2], fwd[3]);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    if (state.hudVisible) {
+      elX.textContent = state.pos[0].toFixed(2);
+      elY.textContent = state.pos[1].toFixed(2);
+      elZ.textContent = state.pos[2].toFixed(2);
+      elW.textContent = state.pos[3].toFixed(2);
+      const deg = ((state.thetaW * 180 / Math.PI) % 360 + 360) % 360;
+      elAngle.textContent = deg.toFixed(1) + '°';
+      elQual.textContent = 'Minőség: ' + state.qualityLabel;
+      dialNeedle.setAttribute('transform', `rotate(${-deg})`);
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
